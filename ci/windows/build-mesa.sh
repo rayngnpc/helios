@@ -34,6 +34,19 @@ case "${build_mode}" in
 esac
 mkdir -p "${output_dir}"
 
+# MSYS2 no longer ships i686 python-mako and python-yaml. The 32-bit build
+# imports the pure-Python UCRT64 copies (PyYAML and MarkupSafe fall back from
+# their x64 C extensions).
+if [[ "${MSYSTEM:-}" == MINGW32 ]]; then
+  ucrt64_site=(/ucrt64/lib/python3.*/site-packages)
+  if [[ ${#ucrt64_site[@]} -ne 1 || ! -d "${ucrt64_site[0]}" ]]; then
+    printf 'Expected exactly one UCRT64 site-packages directory, found: %s\n' "${ucrt64_site[*]}" >&2
+    exit 2
+  fi
+  PYTHONPATH="$(cygpath -m "${ucrt64_site[0]}")"
+  export PYTHONPATH
+fi
+
 meson setup "${setup_mode[@]}" "${build_dir}" "${mesa_src}" \
   --native-file "${native_file}" \
   "-Dc_args=-include${compat_header}" \

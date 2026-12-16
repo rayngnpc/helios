@@ -179,12 +179,10 @@ jobs:
             mingw-w64-i686-meson
             mingw-w64-i686-ninja
             mingw-w64-i686-python
-            mingw-w64-i686-python-mako
+            mingw-w64-ucrt-x86_64-python-mako
             mingw-w64-i686-python-packaging
-            mingw-w64-i686-python-yaml
+            mingw-w64-ucrt-x86_64-python-yaml
             mingw-w64-i686-pkgconf
-            mingw-w64-i686-vulkan-headers
-            mingw-w64-i686-vulkan-loader
             bison
             flex
       - name: Build WoW64 Mesa runtime

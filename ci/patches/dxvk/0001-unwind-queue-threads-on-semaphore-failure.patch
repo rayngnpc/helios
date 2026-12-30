@@ -1,0 +1,33 @@
+https://github.com/winboat-org/dxvk/pull/4 (open), for da42d2d2.
+
+The queue's two threads run already when creating its semaphores can fail,
+for example because the host renderer is gone. The exception then destroyed
+two joinable threads: std::terminate, 0xc0000409, and every D3D11 program,
+LogonUI included, ended hard instead of getting an error.
+
+diff --git a/src/dxvk/dxvk_queue.cpp b/src/dxvk/dxvk_queue.cpp
+index 57f2289ae2c..432e2d93319 100644
+--- a/src/dxvk/dxvk_queue.cpp
++++ b/src/dxvk/dxvk_queue.cpp
+@@ -21,6 +21,21 @@ namespace dxvk {
+     VkResult vrTransfer = vk->vkCreateSemaphore(vk->device(), &semaphoreInfo, nullptr, &m_semaphores.transfer);
+ 
+     if (vrGraphics || vrTransfer) {
++      { std::unique_lock<dxvk::mutex> lock(m_mutex);
++        m_stopped.store(true);
++      }
++
++      m_appendCond.notify_all();
++      m_submitCond.notify_all();
++
++      m_submitThread.join();
++      m_finishThread.join();
++
++      if (!vrGraphics)
++        vk->vkDestroySemaphore(vk->device(), m_semaphores.graphics, nullptr);
++      if (!vrTransfer)
++        vk->vkDestroySemaphore(vk->device(), m_semaphores.transfer, nullptr);
++
+       throw DxvkError(str::format("Failed to create timeline semaphores: ",
+         vrGraphics > vrTransfer ? vrGraphics : vrTransfer));
+     }

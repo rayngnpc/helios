@@ -47,7 +47,9 @@ jobs:
           fetch-depth: 1
       - name: Initialize DXVK and vkd3d sources
         shell: pwsh
-        run: git submodule update --init --recursive dxvk-helios vkd3d-proton-helios
+        run: |
+          git submodule update --init --recursive dxvk-helios vkd3d-proton-helios
+          git -C dxvk-helios apply --verbose "$PWD/ci/patches/dxvk/0001-unwind-queue-threads-on-semaphore-failure.patch"
       - name: Check registry snapshot preservation (PowerShell 7)
         shell: pwsh
         run: ./packaging/windows/Test-HeliosRegistrySnapshots.ps1

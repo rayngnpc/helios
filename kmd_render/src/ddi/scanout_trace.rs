@@ -656,6 +656,9 @@ static DUMP_TICKS: AtomicU32 = AtomicU32::new(0);
 /// there is nothing to observe). One dump is ~120 registry writes, so the
 /// cadence is the whole cost control: it must stay well above the per-frame
 /// rate this driver spent T1b removing.
+///
+/// Counted at 60 Hz: a faster screen wakes the worker more often, and must not
+/// write more often in the thread that shows its pictures.
 const DUMP_EVERY: u32 = 128;
 
 /// Note one `dxgkddi_present` entry and which arms its flags select. Any IRQL.
@@ -965,7 +968,8 @@ pub(crate) fn dump(adapter: &crate::adapter::AdapterContext) {
 /// Throttled [`dump`] for the HPD worker loop. PASSIVE_LEVEL only.
 pub(crate) fn dump_periodic(adapter: &crate::adapter::AdapterContext) {
     let n = DUMP_TICKS.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-    if n == 1 || n % DUMP_EVERY == 0 {
+    let every = helios_kmd_logic::vsync_deadline::ticks_at(adapter.refresh_hz(), DUMP_EVERY);
+    if n == 1 || n % every == 0 {
         dump(adapter);
     }
 }

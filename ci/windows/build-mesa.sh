@@ -12,8 +12,16 @@ build_dir="$(cygpath -m "${3:-C:/helios-mesa-build}")"
 build_mode="${4:---clean}"
 
 mesa_src="${repo_root}/icd/mesa"
-native_file="${repo_root}/ci/windows/mingw-native.ini"
+native_files=(--native-file "${repo_root}/ci/windows/mingw-native.ini")
 compat_header="${repo_root}/icd/win-build/helios_win_compat.h"
+
+# MSYS2 no longer ships an i686 Python and Meson. The 32-bit build runs the
+# UCRT64 ones; the compiler, Ninja and pkgconf still come first, from MINGW32,
+# and Meson takes the 32-bit target from that compiler.
+if [[ "${MSYSTEM:-}" == MINGW32 ]]; then
+  export PATH="${PATH}:/ucrt64/bin"
+  native_files+=(--native-file "${repo_root}/ci/windows/mingw-x86-native.ini")
+fi
 
 python "${repo_root}/tools/sync-metadata.py" --check
 
@@ -34,21 +42,8 @@ case "${build_mode}" in
 esac
 mkdir -p "${output_dir}"
 
-# MSYS2 no longer ships i686 python-mako and python-yaml. The 32-bit build
-# imports the pure-Python UCRT64 copies (PyYAML and MarkupSafe fall back from
-# their x64 C extensions).
-if [[ "${MSYSTEM:-}" == MINGW32 ]]; then
-  ucrt64_site=(/ucrt64/lib/python3.*/site-packages)
-  if [[ ${#ucrt64_site[@]} -ne 1 || ! -d "${ucrt64_site[0]}" ]]; then
-    printf 'Expected exactly one UCRT64 site-packages directory, found: %s\n' "${ucrt64_site[*]}" >&2
-    exit 2
-  fi
-  PYTHONPATH="$(cygpath -m "${ucrt64_site[0]}")"
-  export PYTHONPATH
-fi
-
 meson setup "${setup_mode[@]}" "${build_dir}" "${mesa_src}" \
-  --native-file "${native_file}" \
+  "${native_files[@]}" \
   "-Dc_args=-include${compat_header}" \
   -Dvulkan-drivers=virtio \
   -Dgallium-drivers=zink \

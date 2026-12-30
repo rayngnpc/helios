@@ -19,6 +19,7 @@ use wdk_sys::{KDPC, KEVENT, KSPIN_LOCK, KTIMER};
 use crate::dxgk::*;
 use crate::error::NotStarted;
 use crate::virtio::VirtioGpu;
+use helios_kmd_logic::vsync_deadline::{usable_hz, DEFAULT_HZ};
 use helios_kmd_logic::DisplayMode;
 
 mod backing;
@@ -167,6 +168,8 @@ pub(crate) struct AdapterKnobs {
     /// half became unconditional production). Demoted to 0 before publication
     /// if the transport never came up. Mirrored to `DspH`.
     pub display_half: bool,
+    /// `RefreshHz` (default 60). See `crate::diag::knobs::REFRESH_HZ`.
+    pub refresh_hz: u32,
     /// `DirectFlipCaps` (default 0 = deny direct flip everywhere — the truthful
     /// surface; see the `SupportDirectFlip` comment in `query_driver_caps`).
     /// Nonzero restores the legacy bring-up advertisement, in BOTH the adapter
@@ -231,6 +234,7 @@ impl AdapterKnobs {
         dispatch_bind: true,
         present_probe: false,
         display_half: true,
+        refresh_hz: DEFAULT_HZ,
         direct_flip: false,
         cross_adapter: false,
         bar_seg_flags: 0x1C,
@@ -261,6 +265,7 @@ impl AdapterKnobs {
             dispatch_bind: read_config_dword(knobs::DISPATCH_BIND, 1) != 0,
             present_probe: read_config_dword(knobs::PRESENT_PROBE, 0) != 0,
             display_half: read_config_dword(knobs::DISPLAY_HALF, 1) != 0,
+            refresh_hz: usable_hz(read_config_dword(knobs::REFRESH_HZ, DEFAULT_HZ)),
             direct_flip: read_config_dword(knobs::DIRECT_FLIP_CAPS, 0) != 0,
             cross_adapter: read_config_dword(knobs::CROSS_ADAPT_CAPS, 0) != 0,
             bar_seg_flags: read_config_dword(knobs::BAR_SEG_FLAGS, 0x1C),
@@ -355,6 +360,8 @@ impl StartedState {
 #[derive(Clone, Copy)]
 pub(crate) struct ScanoutMode {
     mode: DisplayMode,
+    /// The rate the EDID, the VidPn mode and the VSync heartbeat all run at.
+    hz: u32,
     edid: [u8; 128],
 }
 
@@ -365,11 +372,10 @@ impl ScanoutMode {
     /// `host` is `VirtioGpu::display_mode`'s answer — note that method and
     /// `AdapterContext::display_mode` are different methods with the same name;
     /// only the latter reads this value.
-    pub(crate) fn adopt(host: Option<(u32, u32)>) -> Option<Self> {
-        let build = |mode: DisplayMode| {
-            crate::ddi::vidpn::build_edid(mode.width(), mode.height())
-                .map(|edid| Self { mode, edid })
-        };
+    pub(crate) fn adopt(host: Option<(u32, u32)>, hz: u32) -> Option<Self> {
+        // A large extent whose clock the base EDID cannot express at `hz` keeps
+        // the default rate, rather than losing its extent.
+        let build = |mode| Self::described(mode, hz).or_else(|| Self::described(mode, DEFAULT_HZ));
         if let Some((w, h)) = host {
             if let Some(value) = DisplayMode::from_host(w, h).and_then(build) {
                 return Some(value);
@@ -383,11 +389,20 @@ impl ScanoutMode {
         build(DEFAULT_SCANOUT_EXTENT)
     }
 
+    fn described(mode: DisplayMode, hz: u32) -> Option<Self> {
+        crate::ddi::vidpn::build_edid(mode.width(), mode.height(), hz).map(|edid| Self {
+            mode,
+            hz,
+            edid,
+        })
+    }
+
     /// A zeroed-EDID mode for the render-only surface, where no monitor is
     /// advertised and `QueryDeviceDescriptor` answers NOT_SUPPORTED.
     pub(crate) fn render_only() -> Self {
         Self {
             mode: DEFAULT_SCANOUT_EXTENT,
+            hz: DEFAULT_HZ,
             edid: [0u8; 128],
         }
     }
@@ -1315,6 +1330,12 @@ impl AdapterContext {
         self.started()
             .map_or(DEFAULT_SCANOUT_EXTENT, |s| s.scanout_mode.mode)
             .into()
+    }
+
+    /// The refresh rate of [`Self::display_mode`]. Two atomic-guarded loads and
+    /// no lock, so the VSync tick may ask at DISPATCH_LEVEL.
+    pub fn refresh_hz(&self) -> u32 {
+        self.started().map_or(DEFAULT_HZ, |s| s.scanout_mode.hz)
     }
 
     /// The packed `(w << 16) | h` the `DspMd` breadcrumb reports.

@@ -350,7 +350,7 @@ pub unsafe extern "C" fn dxgkddi_start_device(
     // monitor, so its EDID is zeroed and QueryDeviceDescriptor answers
     // NOT_SUPPORTED before ever reading it.
     let scanout_mode = if knobs.display_half {
-        match crate::adapter::ScanoutMode::adopt(host_mode) {
+        match crate::adapter::ScanoutMode::adopt(host_mode, knobs.refresh_hz) {
             Some(mode) => mode,
             None => {
                 // Invalid identity or fallback metadata must not become a zero
@@ -399,6 +399,7 @@ pub unsafe extern "C" fn dxgkddi_start_device(
 
     if knobs.display_half {
         crate::diag::record_named_bytes(b"DspMd", adapter.display_mode_packed());
+        crate::diag::record_named_bytes(b"RfHz", adapter.refresh_hz());
 
         zero_linear_scanout_breadcrumbs();
 

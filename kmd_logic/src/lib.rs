@@ -33,18 +33,37 @@ pub mod execution_completion;
 /// genuinely late DPC skips directly to the first future deadline instead of
 /// generating a catch-up burst.
 pub mod vsync_deadline {
-    /// 16.6667 ms in the kernel timer's 100 ns units. This is 60 Hz to within
-    /// 0.0002%, versus the old 16 ms period's 4.17% error.
-    pub const PERIOD_100NS: u64 = 166_667;
+    /// The refresh rate the display half has always had, and the default.
+    pub const DEFAULT_HZ: u32 = 60;
+
+    /// The refresh rate to run with when `wanted` is asked for. A value that no
+    /// screen has is a typo; it must not become a timer storm or a frozen
+    /// desktop, so it counts as "not set".
+    pub const fn usable_hz(wanted: u32) -> u32 {
+        if wanted >= 24 && wanted <= 360 {
+            wanted
+        } else {
+            DEFAULT_HZ
+        }
+    }
+
+    /// One retrace in the kernel timer's 100 ns units, rounded. 60 Hz is
+    /// 166 667, exact to within 0.0002%, versus the old 16 ms period's 4.17%
+    /// error. Never zero, whatever is passed.
+    pub const fn period_100ns(hz: u32) -> u64 {
+        let hz = usable_hz(hz) as u64;
+        (10_000_000 + hz / 2) / hz
+    }
 
     /// Return the first fixed-phase deadline strictly after `now`.
     ///
     /// `previous` is the deadline which just fired (or `now` when arming the
-    /// first tick). `None` is terminal: the interrupt-time representation is
-    /// exhausted, so the KMD must leave the one-shot timer unarmed rather than
-    /// turn a saturated deadline into an immediate rearm storm.
-    pub const fn next(previous: u64, now: u64) -> Option<u64> {
-        let Some(candidate) = previous.checked_add(PERIOD_100NS) else {
+    /// first tick), `period` comes from [`period_100ns`]. `None` is terminal:
+    /// the interrupt-time representation is exhausted, so the KMD must leave
+    /// the one-shot timer unarmed rather than turn a saturated deadline into an
+    /// immediate rearm storm.
+    pub const fn next(previous: u64, now: u64, period: u64) -> Option<u64> {
+        let Some(candidate) = previous.checked_add(period) else {
             return None;
         };
         if candidate > now {
@@ -52,8 +71,8 @@ pub mod vsync_deadline {
         }
 
         let late = now.saturating_sub(candidate);
-        let intervals = late / PERIOD_100NS + 1;
-        let Some(advance) = intervals.checked_mul(PERIOD_100NS) else {
+        let intervals = late / period + 1;
+        let Some(advance) = intervals.checked_mul(period) else {
             return None;
         };
         candidate.checked_add(advance)
@@ -77,22 +96,46 @@ pub mod vsync_deadline {
     mod tests {
         use super::*;
 
+        const PERIOD_100NS: u64 = period_100ns(DEFAULT_HZ);
+
         #[test]
         fn initial_arm_is_one_sixtieth_second() {
-            assert_eq!(next(10_000_000, 10_000_000), Some(10_166_667));
+            assert_eq!(PERIOD_100NS, 166_667);
+            assert_eq!(next(10_000_000, 10_000_000, PERIOD_100NS), Some(10_166_667));
+        }
+
+        #[test]
+        fn a_faster_screen_gets_its_own_period() {
+            assert_eq!(period_100ns(165), 60_606);
+            assert_eq!(period_100ns(144), 69_444);
+            assert_eq!(next(1_000, 1_000, period_100ns(165)), Some(61_606));
+            // A second of retraces ends within one 100 ns unit per retrace.
+            for hz in [24, 60, 75, 120, 144, 165, 240, 360] {
+                let second = period_100ns(hz) * u64::from(hz);
+                assert!(second.abs_diff(10_000_000) <= u64::from(hz), "{hz}");
+            }
+        }
+
+        #[test]
+        fn a_mistyped_rate_is_the_default() {
+            for wrong in [0, 1, 23, 361, 16_500, u32::MAX] {
+                assert_eq!(usable_hz(wrong), DEFAULT_HZ);
+                assert_eq!(period_100ns(wrong), PERIOD_100NS);
+            }
+            assert_eq!(usable_hz(165), 165);
         }
 
         #[test]
         fn ordinary_lateness_does_not_accumulate_phase_drift() {
             let fired = 1_166_667;
-            assert_eq!(next(fired, fired + 4_000), Some(1_333_334));
+            assert_eq!(next(fired, fired + 4_000, PERIOD_100NS), Some(1_333_334));
         }
 
         #[test]
         fn missed_ticks_skip_to_one_future_deadline_without_burst() {
             let fired = 1_166_667;
             let now = fired + PERIOD_100NS * 4 + 7;
-            let Some(deadline) = next(fired, now) else {
+            let Some(deadline) = next(fired, now, PERIOD_100NS) else {
                 panic!("a representable deadline must remain armable");
             };
             assert!(deadline > now);
@@ -108,8 +151,8 @@ pub mod vsync_deadline {
 
         #[test]
         fn deadline_overflow_is_terminal_not_an_immediate_rearm() {
-            assert_eq!(next(u64::MAX - PERIOD_100NS + 1, 0), None);
-            assert_eq!(next(u64::MAX - PERIOD_100NS, u64::MAX), None);
+            assert_eq!(next(u64::MAX - PERIOD_100NS + 1, 0, PERIOD_100NS), None);
+            assert_eq!(next(u64::MAX - PERIOD_100NS, u64::MAX, PERIOD_100NS), None);
         }
     }
 }

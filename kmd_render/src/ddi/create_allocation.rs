@@ -3404,7 +3404,9 @@ pub unsafe extern "C" fn dxgkddi_describe_allocation(
     };
     args.MultisampleMethod.NumSamples = 1;
     args.MultisampleMethod.NumQualityLevels = 1;
-    args.RefreshRate.Numerator = 60;
+    // SAFETY: hAdapter is the AdapterContext dxgkrnl got from AddDevice, checked
+    // non-null above.
+    args.RefreshRate.Numerator = unsafe { (*(h_adapter as *const AdapterContext)).refresh_hz() };
     args.RefreshRate.Denominator = 1;
     args.PrivateDriverFormatAttribute = 0;
     STATUS_SUCCESS

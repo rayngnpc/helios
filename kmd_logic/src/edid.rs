@@ -6,12 +6,14 @@
 pub fn build_edid(
     w: u32,
     h: u32,
+    hz: u32,
     name: &str,
     publisher: &str,
     model_year: u16,
 ) -> Option<[u8; 128]> {
     if !(1..=4095).contains(&w)
         || !(1..=4095).contains(&h)
+        || hz == 0
         || !(1990..=2245).contains(&model_year)
         || [name, publisher].iter().any(|text| {
             text.is_empty() || text.len() > 12 || !text.bytes().all(|b| (32..=126).contains(&b))
@@ -23,7 +25,7 @@ pub fn build_edid(
     let vb: u32 = 45;
     let ht = w + hb;
     let vt = h + vb;
-    let pc = (ht as u64 * vt as u64 * 60) / 10_000;
+    let pc = (ht as u64 * vt as u64 * hz as u64) / 10_000;
     if !(1..=65535).contains(&pc) {
         return None;
     }
@@ -57,7 +59,7 @@ pub fn build_edid(
     for b in e.iter_mut().take(54).skip(38) {
         *b = 0x01;
     }
-    // Detailed Timing Descriptor 1 (bytes 54..72): w × h, ~60 Hz.
+    // Detailed Timing Descriptor 1 (bytes 54..72): w × h, ~hz.
     let hfp = (hb / 3).min(88);
     let hsw = (hb / 5).min(44);
     let (vfp, vsw) = (3u32, 5u32);
@@ -108,7 +110,7 @@ mod tests {
             (3840, 2160),
             (1080, 1920),
         ] {
-            let e = build_edid(w, h, "Helios vGPU", "WinBoat", 2026).unwrap();
+            let e = build_edid(w, h, 60, "Helios vGPU", "WinBoat", 2026).unwrap();
             assert_eq!(e.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)), 0);
             assert_eq!(u32::from(e[56]) | (u32::from(e[58] >> 4) << 8), w);
             assert_eq!(u32::from(e[59]) | (u32::from(e[61] >> 4) << 8), h);
@@ -126,6 +128,23 @@ mod tests {
     }
 
     #[test]
+    fn a_faster_screen_is_described_as_far_as_the_clock_reaches() {
+        for (w, h, hz) in [(1920, 1080, 165), (1908, 1004, 165), (2560, 1440, 120)] {
+            let e = build_edid(w, h, hz, "Helios vGPU", "WinBoat", 2026).unwrap();
+            let blank_w = u32::from(e[57]) | (u32::from(e[58] & 0xF) << 8);
+            let blank_h = u32::from(e[60]) | (u32::from(e[61] & 0xF) << 8);
+            let clock = u64::from(u16::from_le_bytes([e[54], e[55]])) * 10_000;
+            let frame = u64::from(w + blank_w) * u64::from(h + blank_h);
+            // What Windows computes from it: within a tenth of a hertz.
+            assert!((clock * 10 / frame).abs_diff(u64::from(hz) * 10) <= 1);
+        }
+        // 16 bits of 10 kHz end at 655 MHz: the caller falls back to 60 Hz.
+        assert!(build_edid(2560, 1440, 165, "Helios vGPU", "WinBoat", 2026).is_none());
+        assert!(build_edid(3840, 2160, 60, "Helios vGPU", "WinBoat", 2026).is_some());
+        assert!(build_edid(1920, 1080, 0, "Helios vGPU", "WinBoat", 2026).is_none());
+    }
+
+    #[test]
     fn invalid_extents_and_identity_are_refused() {
         for (w, h) in [
             (0, 1080),
@@ -134,13 +153,13 @@ mod tests {
             (4095, 4095),
             (u32::MAX, u32::MAX),
         ] {
-            assert!(build_edid(w, h, "Helios vGPU", "WinBoat", 2026).is_none());
+            assert!(build_edid(w, h, 60, "Helios vGPU", "WinBoat", 2026).is_none());
         }
         for name in ["", "Too long a product", "Bad\nName", "Non-ASCII é"] {
-            assert!(build_edid(1920, 1080, name, "WinBoat", 2026).is_none());
+            assert!(build_edid(1920, 1080, 60, name, "WinBoat", 2026).is_none());
         }
-        assert!(build_edid(1920, 1080, "Helios vGPU", "Publisher too long", 2026).is_none());
-        assert!(build_edid(1920, 1080, "Helios vGPU", "WinBoat", 1989).is_none());
-        assert!(build_edid(1920, 1080, "Helios vGPU", "WinBoat", 2246).is_none());
+        assert!(build_edid(1920, 1080, 60, "Helios vGPU", "Publisher too long", 2026).is_none());
+        assert!(build_edid(1920, 1080, 60, "Helios vGPU", "WinBoat", 1989).is_none());
+        assert!(build_edid(1920, 1080, 60, "Helios vGPU", "WinBoat", 2246).is_none());
     }
 }

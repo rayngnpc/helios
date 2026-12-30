@@ -28,14 +28,13 @@ pub const CHILD_UID: u32 = 0;
 /// [`AdapterContext::display_mode`](crate::adapter::AdapterContext::display_mode).
 pub const DEFAULT_MODE_WIDTH: u32 = 1920;
 pub const DEFAULT_MODE_HEIGHT: u32 = 1080;
-const REFRESH_HZ: u32 = 60;
 
 mod monitor_metadata {
     include!(concat!(env!("OUT_DIR"), "/monitor_metadata.rs"));
 }
 
 /// Build a valid EDID 1.4 (checksum `sum % 256 == 0`) whose preferred detailed
-/// timing (DTD1) is exactly `w × h @ ~60 Hz`. `DxgkDdiQueryDeviceDescriptor` serves
+/// timing (DTD1) is exactly `w × h @ ~hz`. `DxgkDdiQueryDeviceDescriptor` serves
 /// this so the OS builds a REAL monitor (not the EDID-less "default monitor") —
 /// both viogpu display miniports ship an EDID, and a monitor-less child is a
 /// documented reason the OS refuses to make a target presentable
@@ -45,10 +44,11 @@ mod monitor_metadata {
 /// only needs valid structure + active-pixel fields — Windows reads HActive/VActive
 /// for the native mode and validates the header/checksum, not the electrical clock.
 /// Returns None when the base block cannot represent the extent/clock.
-pub fn build_edid(w: u32, h: u32) -> Option<[u8; 128]> {
+pub fn build_edid(w: u32, h: u32, hz: u32) -> Option<[u8; 128]> {
     helios_kmd_logic::edid::build_edid(
         w,
         h,
+        hz,
         monitor_metadata::NAME,
         monitor_metadata::PUBLISHER,
         monitor_metadata::MODEL_YEAR,
@@ -189,20 +189,20 @@ impl<'a> VidPn<'a> {
     }
 }
 
-/// Build a fully-specified 1080p60 progressive video signal (source and target
-/// modes share it so cofunctional-mode validation stays consistent).
-fn video_signal_info(w: u32, h: u32) -> D3DKMDT_VIDEO_SIGNAL_INFO {
+/// Build a fully-specified progressive video signal (source and target modes
+/// share it so cofunctional-mode validation stays consistent).
+fn video_signal_info(w: u32, h: u32, hz: u32) -> D3DKMDT_VIDEO_SIGNAL_INFO {
     // SAFETY: an all-zero VIDEO_SIGNAL_INFO is a valid starting point.
     let mut sig: D3DKMDT_VIDEO_SIGNAL_INFO = unsafe { core::mem::zeroed() };
     sig.VideoStandard = _D3DKMDT_VIDEO_SIGNAL_STANDARD::D3DKMDT_VSS_OTHER;
     sig.TotalSize.cx = w;
     sig.TotalSize.cy = h;
     sig.ActiveSize = sig.TotalSize;
-    sig.VSyncFreq.Numerator = REFRESH_HZ;
+    sig.VSyncFreq.Numerator = hz;
     sig.VSyncFreq.Denominator = 1;
-    sig.HSyncFreq.Numerator = h * REFRESH_HZ;
+    sig.HSyncFreq.Numerator = h * hz;
     sig.HSyncFreq.Denominator = 1;
-    sig.PixelRate = (w as SIZE_T) * (h as SIZE_T) * (REFRESH_HZ as SIZE_T);
+    sig.PixelRate = (w as SIZE_T) * (h as SIZE_T) * (hz as SIZE_T);
     // ScanLineOrdering shares a union with the (unused) additional-signal-info
     // bitfield; the whole struct was zeroed, so selecting this arm is a plain
     // union write (safe — only union reads are unsafe).
@@ -301,6 +301,7 @@ unsafe fn add_single_target_mode(
     h_set: D3DKMDT_HVIDPNTARGETMODESET,
     w: u32,
     h: u32,
+    hz: u32,
 ) -> NTSTATUS {
     // SAFETY: iface valid per the fn contract.
     let iface = unsafe { &*iface };
@@ -323,7 +324,7 @@ unsafe fn add_single_target_mode(
     }
     // SAFETY: `mode` is writable; Preference lives in the Copy union's bitfield arm.
     unsafe {
-        (*mode).VideoSignalInfo = video_signal_info(w, h);
+        (*mode).VideoSignalInfo = video_signal_info(w, h, hz);
         (*mode)
             .__bindgen_anon_1
             .__bindgen_anon_1
@@ -382,7 +383,7 @@ pub unsafe fn recommend_monitor_modes(
     }
     // SAFETY: `mode` is writable.
     unsafe {
-        (*mode).VideoSignalInfo = video_signal_info(w, h);
+        (*mode).VideoSignalInfo = video_signal_info(w, h, adapter.refresh_hz());
         (*mode).ColorBasis = _D3DKMDT_COLOR_BASIS::D3DKMDT_CB_SRGB;
         (*mode).ColorCoeffDynamicRanges.FirstChannel = 8;
         (*mode).ColorCoeffDynamicRanges.SecondChannel = 8;
@@ -936,8 +937,15 @@ pub unsafe fn enum_cofunc_modality(
                     iface: new_iface,
                 };
                 // SAFETY: live set interface + handle.
-                status =
-                    unsafe { add_single_target_mode(created.iface, created.h_set, mode_w, mode_h) };
+                status = unsafe {
+                    add_single_target_mode(
+                        created.iface,
+                        created.h_set,
+                        mode_w,
+                        mode_h,
+                        adapter.refresh_hz(),
+                    )
+                };
                 if !ok(status) {
                     stage = CofuncStage::AddTargetMode;
                     break; // `created` drops → released

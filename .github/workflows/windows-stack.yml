@@ -49,7 +49,10 @@ jobs:
         shell: pwsh
         run: |
           git submodule update --init --recursive dxvk-helios vkd3d-proton-helios
-          git -C dxvk-helios apply --verbose "$PWD/ci/patches/dxvk/0001-unwind-queue-threads-on-semaphore-failure.patch"
+          # One command for both: pwsh reports only the last exit code of a step.
+          git -C dxvk-helios apply --verbose `
+            "$PWD/ci/patches/dxvk/0001-unwind-queue-threads-on-semaphore-failure.patch" `
+            "$PWD/ci/patches/dxvk/0002-small-first-chunk-for-uncached-system-memory.patch"
       - name: Check registry snapshot preservation (PowerShell 7)
         shell: pwsh
         run: ./packaging/windows/Test-HeliosRegistrySnapshots.ps1

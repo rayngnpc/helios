@@ -1,0 +1,27 @@
+For da42d2d2, our own change; upstream takes a full chunk on purpose.
+
+Every D3D11 device that uploads anything took a first chunk of 64 MB of
+uncached system memory. With a discrete card that is memory of the computer
+around the VM, and on the Windows desktop each program that draws has a device
+of its own, the start menu and the search included. Such a pool now starts
+with 4 MB like all others and doubles when a program really needs more.
+
+diff --git a/src/dxvk/dxvk_memory.cpp b/src/dxvk/dxvk_memory.cpp
+index e174bc4..33f3cef 100644
+--- a/src/dxvk/dxvk_memory.cpp
++++ b/src/dxvk/dxvk_memory.cpp
+@@ -783,11 +783,9 @@ namespace dxvk {
+       type.devicePool.maxChunkSize = determineMaxChunkSize(type, false);
+       type.mappedPool.maxChunkSize = determineMaxChunkSize(type, true);
+ 
+-      // Uncached system memory is going to be used for large temporary allocations
+-      // during resource creation. Account for that by always using full-sized chunks.
+-      if ((type.properties.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+-       && !(type.properties.propertyFlags & (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)))
+-        type.mappedPool.nextChunkSize = type.mappedPool.maxChunkSize;
++      // Helios: every program on the Windows desktop has a device of its own, and this is the
++      // memory of the computer around the VM. DXVK would take a full chunk (64 MB) at once;
++      // here it starts small like all others and doubles when a program really needs more.
+     }
+ 
+     determineMemoryTypesWithPropertyFlags();

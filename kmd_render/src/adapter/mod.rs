@@ -151,7 +151,7 @@ pub(crate) struct AdapterKnobs {
     /// re-bind of the same resource. 0 restores the worker-only cadence as the
     /// same-boot A/B lever. See `crate::diag::knobs::DISPATCH_BIND`.
     pub dispatch_bind: bool,
-    /// `FlipWake` (default 1 = ON). See `crate::diag::knobs::FLIP_WAKE`.
+    /// `FlipWake` (default 0 = OFF). See `crate::diag::knobs::FLIP_WAKE`.
     pub flip_wake: bool,
     /// `PresentProbe` (default 0). When enabled, each exact Present
     /// source/destination pair performs one bounded, fence-ordered CPU sample of
@@ -234,7 +234,7 @@ impl AdapterKnobs {
         alloc_cached: true,
         bind_flush_immediate: false,
         dispatch_bind: true,
-        flip_wake: true,
+        flip_wake: false,
         present_probe: false,
         display_half: true,
         refresh_hz: DEFAULT_HZ,
@@ -266,7 +266,7 @@ impl AdapterKnobs {
             submit_space_wake: read_config_dword(knobs::SUBMIT_SPACE_WAKE, 1) != 0,
             bind_flush_immediate: read_config_dword(knobs::BIND_FLUSH_MODE, 0) == 1,
             dispatch_bind: read_config_dword(knobs::DISPATCH_BIND, 1) != 0,
-            flip_wake: read_config_dword(knobs::FLIP_WAKE, 1) != 0,
+            flip_wake: read_config_dword(knobs::FLIP_WAKE, 0) != 0,
             present_probe: read_config_dword(knobs::PRESENT_PROBE, 0) != 0,
             display_half: read_config_dword(knobs::DISPLAY_HALF, 1) != 0,
             refresh_hz: usable_hz(read_config_dword(knobs::REFRESH_HZ, DEFAULT_HZ)),

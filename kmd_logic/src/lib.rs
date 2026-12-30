@@ -55,6 +55,13 @@ pub mod vsync_deadline {
         (10_000_000 + hz / 2) / hz
     }
 
+    /// How many retraces at `hz` last as long as `ticks` of them at the default
+    /// rate, rounded up: for a bound that is counted in retraces but is meant
+    /// as a time.
+    pub const fn ticks_at(hz: u32, ticks: u32) -> u32 {
+        (ticks * usable_hz(hz)).div_ceil(DEFAULT_HZ)
+    }
+
     /// Return the first fixed-phase deadline strictly after `now`.
     ///
     /// `previous` is the deadline which just fired (or `now` when arming the
@@ -123,6 +130,17 @@ pub mod vsync_deadline {
                 assert_eq!(period_100ns(wrong), PERIOD_100NS);
             }
             assert_eq!(usable_hz(165), 165);
+        }
+
+        #[test]
+        fn a_bound_in_ticks_keeps_its_time() {
+            assert_eq!(ticks_at(DEFAULT_HZ, 4), 4);
+            assert_eq!(ticks_at(165, 4), 11);
+            for hz in [24, 59, 60, 75, 120, 144, 165, 240, 360, 0] {
+                let time = u64::from(ticks_at(hz, 4)) * period_100ns(hz);
+                assert!(time + 400 >= 4 * PERIOD_100NS, "{hz}");
+                assert!(time <= 4 * PERIOD_100NS + period_100ns(hz), "{hz}");
+            }
         }
 
         #[test]

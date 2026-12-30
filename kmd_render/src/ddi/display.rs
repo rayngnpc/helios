@@ -1841,7 +1841,7 @@ unsafe fn apply_deferred_vidpn_source_address_locked(
         Err(reject) => {
             reject.report();
             if reject.retryable() {
-                match note_retry_attempt(h_alloc) {
+                match note_retry_attempt(h_alloc, adapter.refresh_hz()) {
                     RetryDecision::Again => {
                         // Re-arm the exact handle only while the slot is empty.
                         // The DIRQL producer does not take the scanout lifecycle
@@ -2045,6 +2045,8 @@ impl ScanoutReject {
 /// ownership, and the VSync DPC re-signals the worker every ~16 ms. The retry
 /// stays bounded even though VSync continues reporting the last displayed
 /// primary throughout.
+///
+/// Counted at 60 Hz. A faster screen gets as many more as fit into the same time.
 const SCANOUT_RETRY_BUDGET: u32 = 4;
 
 /// Retry bookkeeping for the deferred path. Touched only under `scanout_mutex`
@@ -2066,7 +2068,7 @@ enum RetryDecision {
 
 /// Charge one attempt against `h_alloc`'s budget. A different handle starts a
 /// fresh budget — a new primary is not the old one's retry.
-fn note_retry_attempt(h_alloc: HANDLE) -> RetryDecision {
+fn note_retry_attempt(h_alloc: HANDLE, hz: u32) -> RetryDecision {
     use core::sync::atomic::Ordering::Relaxed;
     let handle = h_alloc as usize;
     let attempts = if RETRY_HANDLE.swap(handle, Relaxed) == handle {
@@ -2075,7 +2077,7 @@ fn note_retry_attempt(h_alloc: HANDLE) -> RetryDecision {
         RETRY_ATTEMPTS.store(1, Relaxed);
         1
     };
-    if attempts > SCANOUT_RETRY_BUDGET {
+    if attempts > helios_kmd_logic::vsync_deadline::ticks_at(hz, SCANOUT_RETRY_BUDGET) {
         RETRY_HANDLE.store(0, Relaxed);
         RETRY_ATTEMPTS.store(0, Relaxed);
         SC_GAVE_UP.fetch_add(1, Relaxed);

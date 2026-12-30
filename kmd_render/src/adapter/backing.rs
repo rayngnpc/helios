@@ -27,9 +27,9 @@ use crate::sync::FallibleArc;
 const MAX_PINNED_SYSTEM_BACKING_BYTES: u64 = 512 * 1024 * 1024;
 /// Bound interval fragmentation as well as pinned bytes. A range is one
 /// physically-contiguous run in the virtual-transfer path; ordinary
-/// allocations normally need one or a handful, while 4096 still covers a
-/// maximally fragmented 16-MiB 4-KiB mapping.
-pub(crate) const MAX_SYSTEM_BACKING_RANGES: usize = 4096;
+/// allocations normally need one or a handful, while 32768 still covers a
+/// maximally fragmented 128-MiB 4-KiB mapping: one 7680x4320 surface.
+pub(crate) const MAX_SYSTEM_BACKING_RANGES: usize = 32_768;
 
 struct PinnedBackingBudget {
     bytes: AtomicU64,

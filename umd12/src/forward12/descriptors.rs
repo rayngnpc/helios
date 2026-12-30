@@ -935,9 +935,9 @@ enum Tex2DShape {
 ///
 /// ⛔ **THE SECOND PLACE THE D3D11 PRECEDENT DOES NOT TRANSFER** — and unlike
 /// `NO_MULTISAMPLED_FORM` above, which is a genuine difference between the two
-/// APIs, this one is a **defect in the D3D11 site**.
-/// `umd/src/forward/state.rs:896-916` decides array-ness from `ArraySize`
-/// alone. That silently drops the slice index for the
+/// APIs, this one was a **defect in the D3D11 site**.
+/// `umd/src/forward/state.rs` decided array-ness from `ArraySize`
+/// alone. That silently dropped the slice index for the
 /// `{ FirstArraySlice: n, ArraySize: 1 }` shape — one DSV per cascade in a
 /// cascaded-shadow-map pass, one RTV per cube face, one SRV per light in a
 /// shadow atlas — because the **non-array API structs have no
@@ -954,8 +954,7 @@ enum Tex2DShape {
 /// so these numbers are all the driver gets, and the offset must be part of the
 /// predicate rather than an input to the branch that cannot hold it.
 ///
-/// ⚠ `umd/src/forward/state.rs` has the same predicate and the same defect; it
-/// is a D3D11 fix that belongs in that file's own change, not here.
+/// `umd/src/forward/state.rs` has the same rule since 22.22.289.1.
 const fn needs_array_form(array_size: u32, first_array_slice: u32) -> bool {
     array_size > 1 || first_array_slice > 0
 }

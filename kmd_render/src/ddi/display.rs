@@ -1357,7 +1357,7 @@ pub unsafe extern "C" fn dxgkddi_set_vidpn_source_address(
     }
 
     if unsafe { KeGetCurrentIrql() } != crate::ddi::PASSIVE_LEVEL_IRQL {
-        // Deferred: the timer DPC wakes the PASSIVE display worker, which
+        // Deferred: a DPC wakes the PASSIVE display worker, which
         // consumes `pending_vidpn_allocation` and adopts the raised gate.
         //
         // ⚠ R614: this arm holds NO `PassiveLevel`, and that is now structural
@@ -1379,6 +1379,13 @@ pub unsafe extern "C" fn dxgkddi_set_vidpn_source_address(
             .swap(h_alloc as usize, Ordering::AcqRel);
         if previous != 0 && previous != h_alloc as usize {
             crate::ddi::scanout_trace::note_ddi_coalesced(previous);
+        }
+        // Without this the primary waits for the next VSync tick, up to a whole
+        // period, and one tick more until it is reported. KeSetEvent is illegal
+        // at DIRQL, queueing the DPC is not.
+        if adapter.knobs().flip_wake {
+            adapter.flip_wake_pending.store(1, Ordering::Release);
+            crate::ddi::interrupt::request_wddm_completion_dpc(adapter);
         }
         return STATUS_SUCCESS;
     }

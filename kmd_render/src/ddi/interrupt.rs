@@ -366,6 +366,10 @@ pub unsafe extern "C" fn dxgkddi_dpc_routine(miniport_device_context: *mut c_voi
     if adapter.config_change_pending.load(Ordering::Acquire) != 0 {
         adapter.signal_hpd();
     }
+    // A primary that Windows named at DIRQL: the worker may program it now.
+    if adapter.flip_wake_pending.swap(0, Ordering::AcqRel) != 0 {
+        adapter.signal_hpd();
+    }
 
     // Let dxgkrnl process any interrupt data queued by DxgkCbNotifyInterrupt
     // (the WDDM fence completions signaled below re-queue this DPC, and this

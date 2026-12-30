@@ -557,6 +557,10 @@ pub mod knobs {
     /// enqueue wins on a FIFO control queue. 0 is the same-boot A/B disable,
     /// which restores the worker-only bind cadence exactly.
     pub const DISPATCH_BIND: KnobName = KnobName::new(b"DispatchBind");
+    /// `FlipWake` (default 1 = ON). Wake the display worker as soon as Windows
+    /// has named the next desktop primary, not at the next VSync tick. 0 is the
+    /// A/B disable, which restores the wait for the tick.
+    pub const FLIP_WAKE: KnobName = KnobName::new(b"FlipWake");
     /// Per-present probe instrumentation (default 0).
     pub const PRESENT_PROBE: KnobName = KnobName::new(b"PresentProbe");
     /// Render+display adapter shape (default 1 = the render+display miniport,

@@ -151,6 +151,8 @@ pub(crate) struct AdapterKnobs {
     /// re-bind of the same resource. 0 restores the worker-only cadence as the
     /// same-boot A/B lever. See `crate::diag::knobs::DISPATCH_BIND`.
     pub dispatch_bind: bool,
+    /// `FlipWake` (default 1 = ON). See `crate::diag::knobs::FLIP_WAKE`.
+    pub flip_wake: bool,
     /// `PresentProbe` (default 0). When enabled, each exact Present
     /// source/destination pair performs one bounded, fence-ordered CPU sample of
     /// the destination after its eighth submission. Diagnostic only: the
@@ -232,6 +234,7 @@ impl AdapterKnobs {
         alloc_cached: true,
         bind_flush_immediate: false,
         dispatch_bind: true,
+        flip_wake: true,
         present_probe: false,
         display_half: true,
         refresh_hz: DEFAULT_HZ,
@@ -263,6 +266,7 @@ impl AdapterKnobs {
             submit_space_wake: read_config_dword(knobs::SUBMIT_SPACE_WAKE, 1) != 0,
             bind_flush_immediate: read_config_dword(knobs::BIND_FLUSH_MODE, 0) == 1,
             dispatch_bind: read_config_dword(knobs::DISPATCH_BIND, 1) != 0,
+            flip_wake: read_config_dword(knobs::FLIP_WAKE, 1) != 0,
             present_probe: read_config_dword(knobs::PRESENT_PROBE, 0) != 0,
             display_half: read_config_dword(knobs::DISPLAY_HALF, 1) != 0,
             refresh_hz: usable_hz(read_config_dword(knobs::REFRESH_HZ, DEFAULT_HZ)),
@@ -812,6 +816,13 @@ pub struct AdapterContext {
     /// the DPC signals `hpd_event`, then the PASSIVE worker consumes this bit and
     /// re-indicates connection.
     pub config_change_pending: AtomicU32,
+    /// Set when `SetVidPnSourceAddress` left a primary for the PASSIVE worker at
+    /// raised IRQL; the DPC it queues consumes this bit and signals `hpd_event`.
+    ///
+    /// One wake per flip, on purpose. `pending_vidpn_allocation != 0` would not
+    /// do: a refused primary is RE-ARMED there, and waking for it at every DPC
+    /// would spend its whole retry budget within microseconds.
+    pub flip_wake_pending: AtomicU32,
     /// 1 once `DxgkDdiStartDevice` has returned.
     ///
     /// `DxgkCbIndicateChildStatus` is forbidden DURING StartDevice, and the HPD
@@ -1189,6 +1200,7 @@ impl AdapterContext {
             hpd_stop: AtomicU32::new(0),
             hpd_worker_leaked: AtomicU32::new(0),
             config_change_pending: AtomicU32::new(0),
+            flip_wake_pending: AtomicU32::new(0),
             start_complete: AtomicU32::new(0),
         }
     }

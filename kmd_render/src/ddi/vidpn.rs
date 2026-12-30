@@ -34,7 +34,8 @@ mod monitor_metadata {
 }
 
 /// Build a valid EDID 1.4 (checksum `sum % 256 == 0`) whose preferred detailed
-/// timing (DTD1) is exactly `w × h @ ~hz`. `DxgkDdiQueryDeviceDescriptor` serves
+/// timing (DTD1) is `w × h @ ~hz`, or a plain fallback for what EDID cannot
+/// express (`helios_kmd_logic::edid::describe`). `DxgkDdiQueryDeviceDescriptor` serves
 /// this so the OS builds a REAL monitor (not the EDID-less "default monitor") —
 /// both viogpu display miniports ship an EDID, and a monitor-less child is a
 /// documented reason the OS refuses to make a target presentable
@@ -43,9 +44,9 @@ mod monitor_metadata {
 /// (cofunctional). QEMU's virtio-gpu display is not a real panel, so the timing
 /// only needs valid structure + active-pixel fields — Windows reads HActive/VActive
 /// for the native mode and validates the header/checksum, not the electrical clock.
-/// Returns None when the base block cannot represent the extent/clock.
+/// Returns None only for an identity that EDID cannot hold.
 pub fn build_edid(w: u32, h: u32, hz: u32) -> Option<[u8; 128]> {
-    helios_kmd_logic::edid::build_edid(
+    helios_kmd_logic::edid::describe(
         w,
         h,
         hz,

@@ -567,12 +567,12 @@ pub mod knobs {
     /// which is the product). 0 restores the boot-era render-only surface.
     pub const DISPLAY_HALF: KnobName = KnobName::new(b"DisplayHalf");
     /// The refresh rate in Hz of the virtual monitor, its one mode and the
-    /// VSync heartbeat (default 60). DWM composes once per retrace, so on a
-    /// host screen with 165 Hz a guest at 60 answers every input up to three
-    /// frames late. 24 to 360; anything else counts as absent, and an extent
-    /// whose pixel clock the base EDID cannot express keeps 60. Read at
-    /// StartDevice, so `pnputil /restart-device` applies it without a reboot;
-    /// the rate in use is mirrored to `RfHz`.
+    /// VSync heartbeat, 24 to 1000. Absent, or anything else: the rate of the
+    /// host's screen if our QEMU told it (`DpMhz`), else 60. DWM composes once
+    /// per retrace, so on a host screen with 165 Hz a guest at 60 answers every
+    /// input up to three frames late. Read at StartDevice, so `pnputil
+    /// /restart-device` applies it without a reboot; the rate in use is
+    /// mirrored to `RfHz`.
     pub const REFRESH_HZ: KnobName = KnobName::new(b"RefreshHz");
     /// Restore the legacy `SupportDirectFlip` advertisement (default 0 = deny).
     pub const DIRECT_FLIP_CAPS: KnobName = KnobName::new(b"DirectFlipCaps");

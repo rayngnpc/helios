@@ -1,7 +1,41 @@
 //! Virtual-monitor EDID 1.4. No allocation, runtime globals, or WDK dependency.
 //! The 128-byte base block can represent only 12-bit extents and 16-bit clocks.
-//! Return None rather than wrapping/truncating an unsupported host mode.
+//! `build_edid` returns None rather than wrapping/truncating a mode; `describe` then falls back.
 //! Wire contract: VESA E-EDID A2, sections 3.4, 3.6, 3.10.
+
+use crate::vsync_deadline::DEFAULT_HZ;
+
+/// The description of a monitor that shows `w` x `h` at `hz`.
+///
+/// The base block ends at 4095 pixels and 655.35 MHz: 1080p at 242 Hz, 1440p at
+/// 137, 4K at 61. Beyond that it is a plain fallback, the same picture at 60 Hz
+/// or, if even that is too large, half of it, and half again. The real mode is
+/// the one the driver names itself (`DxgkDdiRecommendMonitorModes` and the VidPn
+/// target mode), which has no such limits. An extension block would not help:
+/// Windows ignores DisplayID 1.x, and reads 2.0 only since Windows 11.
+/// None only for an empty extent, or an identity that EDID cannot hold.
+pub fn describe(
+    mut w: u32,
+    mut h: u32,
+    hz: u32,
+    name: &str,
+    publisher: &str,
+    model_year: u16,
+) -> Option<[u8; 128]> {
+    let block = |w, h, hz| build_edid(w, h, hz, name, publisher, model_year);
+    let exact = block(w, h, hz);
+    if exact.is_some() {
+        return exact;
+    }
+    while w != 0 && h != 0 {
+        let plain = block(w, h, DEFAULT_HZ);
+        if plain.is_some() {
+            return plain;
+        }
+        (w, h) = (w / 2, h / 2);
+    }
+    None
+}
 
 pub fn build_edid(
     w: u32,
@@ -127,20 +161,65 @@ mod tests {
         }
     }
 
+    /// What Windows reads from the block: the extent, and the rate in tenths of a hertz.
+    fn read(e: &[u8; 128]) -> (u32, u32, u64) {
+        let (high_w, high_h) = (u32::from(e[58]), u32::from(e[61]));
+        let w = u32::from(e[56]) | ((high_w >> 4) << 8);
+        let h = u32::from(e[59]) | ((high_h >> 4) << 8);
+        let total_w = w + (u32::from(e[57]) | ((high_w & 0xF) << 8));
+        let total_h = h + (u32::from(e[60]) | ((high_h & 0xF) << 8));
+        let clock = u64::from(u16::from_le_bytes([e[54], e[55]])) * 10_000;
+        let frame = u64::from(total_w) * u64::from(total_h);
+        (w, h, (clock * 10 + frame / 2) / frame)
+    }
+
     #[test]
-    fn a_faster_screen_is_described_as_far_as_the_clock_reaches() {
-        for (w, h, hz) in [(1920, 1080, 165), (1908, 1004, 165), (2560, 1440, 120)] {
-            let e = build_edid(w, h, hz, "Helios vGPU", "WinBoat", 2026).unwrap();
-            let blank_w = u32::from(e[57]) | (u32::from(e[58] & 0xF) << 8);
-            let blank_h = u32::from(e[60]) | (u32::from(e[61] & 0xF) << 8);
-            let clock = u64::from(u16::from_le_bytes([e[54], e[55]])) * 10_000;
-            let frame = u64::from(w + blank_w) * u64::from(h + blank_h);
-            // What Windows computes from it: within a tenth of a hertz.
-            assert!((clock * 10 / frame).abs_diff(u64::from(hz) * 10) <= 1);
+    fn every_screen_has_a_description() {
+        for (w, h, highest_exact) in [
+            (1280, 720, 360),
+            (1908, 1004, 240),
+            (1920, 1080, 240),
+            (1920, 1200, 165),
+            (2560, 1440, 120),
+            (3440, 1440, 75),
+            (3840, 2160, 60),
+            (5120, 1440, 0),
+            (5120, 2880, 0),
+            (7680, 4320, 0),
+        ] {
+            for hz in [60, 75, 120, 144, 165, 240, 360, 540] {
+                let e = describe(w, h, hz, "Helios vGPU", "WinBoat", 2026).unwrap();
+                assert_eq!(e.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)), 0);
+                let (shown_w, shown_h, tenths) = read(&e);
+                let (want_w, want_h, want_hz) = match highest_exact {
+                    0 => (w / 2, h / 2, 60),
+                    top if hz <= top => (w, h, hz),
+                    _ => (w, h, 60),
+                };
+                assert_eq!((shown_w, shown_h), (want_w, want_h), "{w}x{h}@{hz}");
+                assert!(
+                    tenths.abs_diff(u64::from(want_hz) * 10) <= 1,
+                    "{w}x{h}@{hz}: {tenths}"
+                );
+            }
         }
-        // 16 bits of 10 kHz end at 655 MHz: the caller falls back to 60 Hz.
-        assert!(build_edid(2560, 1440, 165, "Helios vGPU", "WinBoat", 2026).is_none());
-        assert!(build_edid(3840, 2160, 60, "Helios vGPU", "WinBoat", 2026).is_some());
+    }
+
+    #[test]
+    fn the_description_of_an_odd_extent_still_fits() {
+        for (w, h) in [
+            (320, 240),
+            (1080, 1920),
+            (16384, 240),
+            (4095, 4095),
+            (16384, 16384),
+        ] {
+            for hz in [24, 60, 1000, u32::MAX] {
+                assert!(describe(w, h, hz, "Helios vGPU", "WinBoat", 2026).is_some());
+            }
+        }
+        assert!(describe(0, 1080, 60, "Helios vGPU", "WinBoat", 2026).is_none());
+        assert!(describe(1920, 1080, 60, "Too long a product", "WinBoat", 2026).is_none());
         assert!(build_edid(1920, 1080, 0, "Helios vGPU", "WinBoat", 2026).is_none());
     }
 

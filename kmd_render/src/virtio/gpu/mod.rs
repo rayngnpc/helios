@@ -2318,6 +2318,8 @@ pub struct VirtioGpu {
     /// generated-EDID native resolution so we present the size QEMU actually wants
     /// on scanout 0 (instead of a hardcoded guess). Read once by StartDevice.
     display_mode: Option<(u32, u32)>,
+    /// The refresh rate of the host's screen in mHz, or 0 if it was not told.
+    display_millihertz: u32,
 }
 
 impl VirtioGpu {
@@ -2489,6 +2491,11 @@ impl VirtioGpu {
             b"DpInf",
             (m0.width.min(0xFFFF) << 16) | (m0.height & 0xFFFF),
         );
+        // Our own use of a field that virtio leaves without a meaning: the
+        // window of our QEMU tells the refresh rate of the screen it is on, in
+        // mHz (165000). Every other QEMU sends 0 here, which is "not told".
+        let display_millihertz = resp.pmodes[0].flags;
+        crate::diag::record_named_bytes(b"DpMhz", display_millihertz);
 
         // Discover the host-visible blob window (a fresh config accessor — the
         // original `access` was moved into `PciRoot` above; `DxgkConfigAccess` is
@@ -2603,6 +2610,7 @@ impl VirtioGpu {
             failed: false,
             control_space_epoch: 0,
             display_mode,
+            display_millihertz,
         });
         // `WddmHoldMs` (UV1's instrument). Snapshotted here with every other knob
         // so `reg add` + `pnputil /restart-device` applies it with no reboot, and
@@ -7389,6 +7397,12 @@ impl VirtioGpu {
     /// its VidPn mode + generated EDID from this so it presents the size QEMU wants.
     pub fn display_mode(&self) -> Option<(u32, u32)> {
         self.display_mode
+    }
+
+    /// The refresh rate of the host's screen in mHz at init, or 0 if the host
+    /// did not tell it, as every QEMU but ours.
+    pub fn display_millihertz(&self) -> u32 {
+        self.display_millihertz
     }
 
     /// Mapped kernel VA of the virtio ISR-status register (read-to-clear), or 0 if

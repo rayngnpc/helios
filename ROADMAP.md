@@ -1971,8 +1971,9 @@ coordinates and WinBoat publisher text. It no longer invents a manufacture week,
 physical panel size, physical connector, or a 200 MHz range limit that contradicts
 4K60. The base-block encoder rejects oversized extents/clocks; StartDevice counts
 these under `EdidModeRejectCount` and uses the matching 1920x1080 fallback rather
-than publishing truncated timing fields. Supporting widths >=4096 or clocks above
-655.35 MHz still requires an EDID extension/DisplayID implementation. HLS, product
+than publishing truncated timing fields. Widths >=4096 and clocks above 655.35 MHz
+get a plain fallback EDID since 22.22.289.1 and work through the mode the driver
+names itself (`edid::describe`, `recommend_monitor_modes`). HLS, product
 code and container GUID remain stable virtual-display identities; zero serial and
 empty standard-3D engine FriendlyName are correct, not unfinished metadata.
 
@@ -4055,7 +4056,7 @@ complete subsystem contract.
   `DiagLevel`, `AllocCached`, `DmaGpuFence`, `BindFlushMode`, `DispatchBind`,
   `PresentProbe`, `DisplayHalf`, `DirectFlipCaps`, `CrossAdaptCaps`,
   `BarSegFlags`, `BarSegBaseMB`, `BarSegMode`, `VidMmVramMB`, `FlipCapsX`,
-  `FlipQueueN`, `PresentWmk`.
+  `FlipQueueN`, `PresentWmk`, `RefreshHz`, `FlipWake`.
   It used to list `ScanoutDiag`, which the very next bullet says was RETIRED in
   T6/R901, and to omit six knobs that do exist. Do not add a knob here without
   adding it there, or the reverse.

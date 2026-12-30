@@ -345,12 +345,17 @@ pub unsafe extern "C" fn dxgkddi_start_device(
             }
         }
     }
+    // The registry first, then the host's screen, then 60. Settled here, before
+    // Windows hears of a mode and before the heartbeat is armed, so that all of
+    // them run at one rate.
+    let host_millihertz = adapter.with_virtio(|v| v.display_millihertz()).unwrap_or(0);
+    let hz = helios_kmd_logic::vsync_deadline::chosen_hz(knobs.refresh_hz, host_millihertz);
     // ONE value: the constructor validates the extent and generates the matching
     // EDID, so the two cannot disagree. The render-only surface advertises no
     // monitor, so its EDID is zeroed and QueryDeviceDescriptor answers
     // NOT_SUPPORTED before ever reading it.
     let scanout_mode = if knobs.display_half {
-        match crate::adapter::ScanoutMode::adopt(host_mode, knobs.refresh_hz) {
+        match crate::adapter::ScanoutMode::adopt(host_mode, hz) {
             Some(mode) => mode,
             None => {
                 // Invalid identity or fallback metadata must not become a zero

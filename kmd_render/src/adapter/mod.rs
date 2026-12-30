@@ -19,7 +19,7 @@ use wdk_sys::{KDPC, KEVENT, KSPIN_LOCK, KTIMER};
 use crate::dxgk::*;
 use crate::error::NotStarted;
 use crate::virtio::VirtioGpu;
-use helios_kmd_logic::vsync_deadline::{usable_hz, DEFAULT_HZ};
+use helios_kmd_logic::vsync_deadline::DEFAULT_HZ;
 use helios_kmd_logic::DisplayMode;
 
 mod backing;
@@ -170,7 +170,7 @@ pub(crate) struct AdapterKnobs {
     /// half became unconditional production). Demoted to 0 before publication
     /// if the transport never came up. Mirrored to `DspH`.
     pub display_half: bool,
-    /// `RefreshHz` (default 60). See `crate::diag::knobs::REFRESH_HZ`.
+    /// `RefreshHz` (default 0 = not set). See `crate::diag::knobs::REFRESH_HZ`.
     pub refresh_hz: u32,
     /// `DirectFlipCaps` (default 0 = deny direct flip everywhere — the truthful
     /// surface; see the `SupportDirectFlip` comment in `query_driver_caps`).
@@ -237,7 +237,7 @@ impl AdapterKnobs {
         flip_wake: false,
         present_probe: false,
         display_half: true,
-        refresh_hz: DEFAULT_HZ,
+        refresh_hz: 0,
         direct_flip: false,
         cross_adapter: false,
         bar_seg_flags: 0x1C,
@@ -269,7 +269,7 @@ impl AdapterKnobs {
             flip_wake: read_config_dword(knobs::FLIP_WAKE, 0) != 0,
             present_probe: read_config_dword(knobs::PRESENT_PROBE, 0) != 0,
             display_half: read_config_dword(knobs::DISPLAY_HALF, 1) != 0,
-            refresh_hz: usable_hz(read_config_dword(knobs::REFRESH_HZ, DEFAULT_HZ)),
+            refresh_hz: read_config_dword(knobs::REFRESH_HZ, 0),
             direct_flip: read_config_dword(knobs::DIRECT_FLIP_CAPS, 0) != 0,
             cross_adapter: read_config_dword(knobs::CROSS_ADAPT_CAPS, 0) != 0,
             bar_seg_flags: read_config_dword(knobs::BAR_SEG_FLAGS, 0x1C),
@@ -360,11 +360,13 @@ impl StartedState {
 /// the mismatch class that produced the mode-set retry loops.
 ///
 /// The only constructor generates the EDID from the mode, so there is no way to
-/// obtain a `ScanoutMode` whose EDID disagrees with its extent.
+/// obtain a `ScanoutMode` with the EDID of another one. Where EDID cannot express
+/// the mode, it is a plain fallback, and `recommend_monitor_modes` names the mode.
 #[derive(Clone, Copy)]
 pub(crate) struct ScanoutMode {
     mode: DisplayMode,
-    /// The rate the EDID, the VidPn mode and the VSync heartbeat all run at.
+    /// The rate the VidPn mode, the monitor mode and the VSync heartbeat all run
+    /// at. The EDID says 60 where its base block cannot express it.
     hz: u32,
     edid: [u8; 128],
 }
@@ -377,15 +379,13 @@ impl ScanoutMode {
     /// `AdapterContext::display_mode` are different methods with the same name;
     /// only the latter reads this value.
     pub(crate) fn adopt(host: Option<(u32, u32)>, hz: u32) -> Option<Self> {
-        // A large extent whose clock the base EDID cannot express at `hz` keeps
-        // the default rate, rather than losing its extent.
-        let build = |mode| Self::described(mode, hz).or_else(|| Self::described(mode, DEFAULT_HZ));
+        let build = |mode| Self::described(mode, hz);
         if let Some((w, h)) = host {
             if let Some(value) = DisplayMode::from_host(w, h).and_then(build) {
                 return Some(value);
             }
-            // StartDevice/PASSIVE only. Reject an extent the base EDID cannot
-            // encode, with a named counter, before choosing the matching fallback.
+            // StartDevice/PASSIVE only. Reject an extent that is no screen, with a
+            // named counter, before choosing the matching fallback.
             static REJECTIONS: AtomicU32 = AtomicU32::new(0);
             let count = REJECTIONS.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
             crate::diag::record_named_bytes(b"EdidModeRejectCount", count);

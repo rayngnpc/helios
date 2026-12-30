@@ -36,14 +36,32 @@ pub mod vsync_deadline {
     /// The refresh rate the display half has always had, and the default.
     pub const DEFAULT_HZ: u32 = 60;
 
-    /// The refresh rate to run with when `wanted` is asked for. A value that no
-    /// screen has is a typo; it must not become a timer storm or a frozen
-    /// desktop, so it counts as "not set".
+    /// A value that no screen has is a typo; it must not become a timer storm or
+    /// a frozen desktop. 1000 is what Windows took at most until March 2026, and
+    /// about what its high-resolution timer can follow: that one runs on the
+    /// system clock, whose ticks are 0.5 ms apart.
+    const fn is_rate(hz: u32) -> bool {
+        hz >= 24 && hz <= 1000
+    }
+
+    /// The refresh rate to run with when `wanted` is asked for: a value that is
+    /// no rate counts as "not set".
     pub const fn usable_hz(wanted: u32) -> u32 {
-        if wanted >= 24 && wanted <= 360 {
+        if is_rate(wanted) {
             wanted
         } else {
             DEFAULT_HZ
+        }
+    }
+
+    /// The refresh rate to run with: the `registry` value if it is a rate, else
+    /// the one that the host tells of its screen, in mHz (59940 and 164998 are
+    /// 60 and 165), else the default.
+    pub const fn chosen_hz(registry: u32, host_millihertz: u32) -> u32 {
+        if is_rate(registry) {
+            registry
+        } else {
+            usable_hz(host_millihertz.saturating_add(500) / 1000)
         }
     }
 
@@ -117,7 +135,7 @@ pub mod vsync_deadline {
             assert_eq!(period_100ns(144), 69_444);
             assert_eq!(next(1_000, 1_000, period_100ns(165)), Some(61_606));
             // A second of retraces ends within one 100 ns unit per retrace.
-            for hz in [24, 60, 75, 120, 144, 165, 240, 360] {
+            for hz in [24, 60, 75, 120, 144, 165, 240, 360, 540, 1000] {
                 let second = period_100ns(hz) * u64::from(hz);
                 assert!(second.abs_diff(10_000_000) <= u64::from(hz), "{hz}");
             }
@@ -125,7 +143,7 @@ pub mod vsync_deadline {
 
         #[test]
         fn a_mistyped_rate_is_the_default() {
-            for wrong in [0, 1, 23, 361, 16_500, u32::MAX] {
+            for wrong in [0, 1, 23, 1001, 16_500, u32::MAX] {
                 assert_eq!(usable_hz(wrong), DEFAULT_HZ);
                 assert_eq!(period_100ns(wrong), PERIOD_100NS);
             }
@@ -133,10 +151,58 @@ pub mod vsync_deadline {
         }
 
         #[test]
+        fn the_registry_goes_before_the_host_and_the_host_before_the_default() {
+            for (registry, host, hz) in [
+                (0, 0, 60), // any other QEMU
+                (0, 165_000, 165),
+                (0, 164_998, 165),
+                (0, 59_940, 60),
+                (0, 143_856, 144),
+                (0, 23_976, 24),
+                (0, 540_000, 540),
+                (144, 165_000, 144),
+                (16_500, 165_000, 165),
+                (0, 165, 60), // hertz by mistake
+                (0, 23_499, 60),
+                (0, 1_000_499, 1000),
+                (0, 1_000_500, 60),
+                (0, u32::MAX, 60),
+            ] {
+                assert_eq!(chosen_hz(registry, host), hz, "{registry} {host}");
+            }
+        }
+
+        /// The timer expires at a tick of the system clock, up to one tick late
+        /// and never early. That must not cost a retrace.
+        #[test]
+        fn no_retrace_is_lost_on_a_coarse_clock() {
+            let retraces = |hz, clock: u64| {
+                let period = period_100ns(hz);
+                let (mut deadline, mut count) = (next(1, 1, period).unwrap(), 0u64);
+                loop {
+                    let expired = deadline.div_ceil(clock) * clock + 300; // 30 us to the callback
+                    if expired > 100_000_000 {
+                        return count;
+                    }
+                    count += 1;
+                    deadline = next(deadline, expired, period).unwrap();
+                }
+            };
+            for hz in [24u32, 60, 75, 120, 144, 165, 240, 360, 540, 1000] {
+                let ten_seconds = u64::from(hz) * 10;
+                assert!(retraces(hz, 5_000).abs_diff(ten_seconds) <= 1, "{hz}");
+                // The coarsest clock Microsoft names, 1 ms, is enough up to 540.
+                if hz <= 540 {
+                    assert!(retraces(hz, 10_000).abs_diff(ten_seconds) <= 1, "{hz}");
+                }
+            }
+        }
+
+        #[test]
         fn a_bound_in_ticks_keeps_its_time() {
             assert_eq!(ticks_at(DEFAULT_HZ, 4), 4);
             assert_eq!(ticks_at(165, 4), 11);
-            for hz in [24, 59, 60, 75, 120, 144, 165, 240, 360, 0] {
+            for hz in [24, 59, 60, 75, 120, 144, 165, 240, 360, 540, 1000, 0] {
                 let time = u64::from(ticks_at(hz, 4)) * period_100ns(hz);
                 assert!(time + 400 >= 4 * PERIOD_100NS, "{hz}");
                 assert!(time <= 4 * PERIOD_100NS + period_100ns(hz), "{hz}");

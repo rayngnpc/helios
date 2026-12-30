@@ -880,7 +880,7 @@ pub(crate) enum Tex1DShape {
     Array,
 }
 
-/// Which 2D view shape an (array size, sample count) pair selects.
+/// Which 2D view shape an (array size, first slice, sample count) triple selects.
 ///
 /// This is the fork that was written out THREE times — RTV, DSV and SRV each
 /// had `if is_msaa && ArraySize > 1 / else if is_msaa / else if ArraySize > 1
@@ -895,8 +895,16 @@ pub(crate) enum Tex2DShape {
     MsArray,
 }
 
-pub(crate) const fn tex1d_shape(array_size: u32) -> Tex1DShape {
-    if array_size > 1 {
+/// Whether a view needs the array form. ONE slice behind the first one does, too:
+/// the plain view structs have no `FirstArraySlice`, so the view would address
+/// slice 0 (every shadow cascade drawn into the first one). The same rule as in
+/// `umd12/src/forward12/descriptors.rs`.
+const fn needs_array_form(array_size: u32, first_array_slice: u32) -> bool {
+    array_size > 1 || first_array_slice > 0
+}
+
+pub(crate) const fn tex1d_shape(array_size: u32, first_array_slice: u32) -> Tex1DShape {
+    if needs_array_form(array_size, first_array_slice) {
         Tex1DShape::Array
     } else {
         Tex1DShape::Plain
@@ -909,14 +917,32 @@ pub(crate) const fn tex1d_shape(array_size: u32) -> Tex1DShape {
 /// The evaluation order is load-bearing and matches all three originals: MSAA
 /// wins over array-ness, so a multisampled array is `MsArray` and NOT
 /// `Array`.
-pub(crate) const fn tex2d_shape(array_size: u32, sample_count: u32) -> Tex2DShape {
-    match (sample_count > 1, array_size > 1) {
+pub(crate) const fn tex2d_shape(
+    array_size: u32,
+    first_array_slice: u32,
+    sample_count: u32,
+) -> Tex2DShape {
+    match (
+        sample_count > 1,
+        needs_array_form(array_size, first_array_slice),
+    ) {
         (true, true) => Tex2DShape::MsArray,
         (true, false) => Tex2DShape::Ms,
         (false, true) => Tex2DShape::Array,
         (false, false) => Tex2DShape::Plain,
     }
 }
+
+// One slice behind the first keeps its number; what begins at slice 0 is unchanged.
+const _: () = {
+    assert!(matches!(tex1d_shape(1, 0), Tex1DShape::Plain));
+    assert!(matches!(tex1d_shape(1, 2), Tex1DShape::Array));
+    assert!(matches!(tex2d_shape(1, 0, 1), Tex2DShape::Plain));
+    assert!(matches!(tex2d_shape(1, 2, 1), Tex2DShape::Array));
+    assert!(matches!(tex2d_shape(4, 0, 1), Tex2DShape::Array));
+    assert!(matches!(tex2d_shape(1, 0, 4), Tex2DShape::Ms));
+    assert!(matches!(tex2d_shape(1, 2, 4), Tex2DShape::MsArray));
+};
 
 /// The sample count a translator passes to [`tex2d_shape`] when the view kind
 /// has no multisampled form at all.

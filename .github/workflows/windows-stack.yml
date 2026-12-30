@@ -130,7 +130,9 @@ jobs:
           fetch-depth: 1
       - name: Initialize Mesa fork
         shell: pwsh
-        run: git submodule update --init icd/mesa
+        run: |
+          git submodule update --init icd/mesa
+          git -C icd/mesa apply --verbose "$PWD/ci/patches/mesa/0001-match-win32-umd-export-calling-conventions.patch"
       - uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884
         with:
           msystem: UCRT64
@@ -170,7 +172,9 @@ jobs:
           fetch-depth: 1
       - name: Initialize Mesa fork
         shell: pwsh
-        run: git submodule update --init icd/mesa
+        run: |
+          git submodule update --init icd/mesa
+          git -C icd/mesa apply --verbose "$PWD/ci/patches/mesa/0001-match-win32-umd-export-calling-conventions.patch"
       - uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884
         with:
           msystem: MINGW32
